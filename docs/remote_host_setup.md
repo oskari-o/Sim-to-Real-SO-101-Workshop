@@ -2,16 +2,16 @@
 
 This fork runs the course's simulation and GPU work on a rented cloud GPU (tested on UpCloud, Helsinki, 1x L40S) while you work from a Mac. Isaac Sim runs headless in Docker on the server and is streamed to the Mac with WebRTC. The SO-101 arms stay plugged into the Mac, and the leader arm can be forwarded to the server over SSH. Without the leader arm, a browser-based joint-slider app on the Mac can drive the sim instead (step 10b).
 
-The fork also adds a transparent bottle prop and `Vials-Bottle` tasks; see [BOTTLE_SCENE.md](BOTTLE_SCENE.md).
+The fork also adds a transparent bottle prop and `Vials-Bottle` tasks; see [glassware.md](glassware.md).
 
-Helper files in [`remote/`](remote/):
+Helper files in [`remote/`](../remote/):
 
 | File | Runs on | Purpose |
 | --- | --- | --- |
 | `run_teleop.sh` | server | Starts `teleop-docker` without X11, with all driver capabilities |
 | `preview_scene.py` | server, in container | Loads a course task with no arm connected, resets periodically |
 | `serial_bridge.py` | Mac | Exposes the leader arm's serial port over TCP |
-| `kit_env.sh` | server, in container | `source remote/kit_env.sh` sets `$KIT` (livestream flags), `PYTHONUNBUFFERED` and `VIEWPORTS` (viewport cameras/resolution set at startup, see `utils/viewports.py`) |
+| `kit_env.sh` | server, in container | `source remote/kit_env.sh` sets `$KIT` (livestream flags), `PYTHONUNBUFFERED` and `VIEWPORTS` (viewport cameras/resolution set at startup, see `source/robo_eval/teleop/viewports.py`) |
 | `joint_teleop_app.py` | Mac | Joint-slider teleop UI in the browser, used with `lerobot_agent.py --teleop_device virtual` |
 | `leader_sender.py` | Mac | Reads the leader arm locally and streams joint positions to the sim (recommended over `serial_bridge.py`) |
 
@@ -201,7 +201,7 @@ The `groups: cannot find name for group ID ...` line at container start is harml
   2>&1 | tee outputs/preview.log
 ```
 
-`--enable_cameras` is required because the task has cameras. Options: `--task Lerobot-So101-Teleop-Vials-To-Rack` (no DR), `--task Lerobot-So101-Teleop-Vials-Bottle-DR` (with the bottle, see [BOTTLE_SCENE.md](BOTTLE_SCENE.md)), `--reset_every 0`.
+`--enable_cameras` is required because the task has cameras. Options: `--task Lerobot-So101-Teleop-Vials-To-Rack` (no DR), `--task Lerobot-So101-Teleop-Vials-Bottle-DR` (with the bottle, see [glassware.md](glassware.md)), `--reset_every 0`.
 
 Viewport navigation in the client (click the viewport first; Option = Alt): Alt + left-drag orbit, middle-drag pan, scroll zoom, right-click + WASD/QE fly, select a prim in the Stage panel and press F to frame it. Navigate in the Perspective camera, not in `gripper_cam` or `Camera_OmniVision_9782_Color`, or you move those cameras.
 
@@ -252,7 +252,7 @@ Recording works the same way with the course's `--repo_id`, `--repo_root` and `-
 
 ## 10b. Teleop without a leader arm: joint sliders
 
-`remote/joint_teleop_app.py` serves a page with one slider per joint, hold-to-move keys and record/reset buttons. On the server, `lerobot_agent.py --teleop_device virtual` replaces the leader arm with `utils/virtual_leader.py`. It returns the same values a leader arm reports, so the mapping and LeRobot recording are unchanged.
+`remote/joint_teleop_app.py` serves a page with one slider per joint, hold-to-move keys and record/reset buttons. On the server, `lerobot_agent.py --teleop_device virtual` replaces the leader arm with `source/robo_eval/teleop/virtual_leader.py`. It returns the same values a leader arm reports, so the mapping and LeRobot recording are unchanged.
 
 **Mac, terminal 1:** the app (standard library only, no venv needed)
 
@@ -288,7 +288,7 @@ Step 10 forwards the raw serial bus, so every motor read is a request/reply over
 
 ```bash
 cd ~/projects/Sim-to-Real-SO-101-Workshop
-source .venv/bin/activate          # the venv from BOTTLE_SCENE.md; or: uv venv .venv --python 3.12
+source .venv/bin/activate          # the venv from glassware.md; or: uv venv .venv --python 3.12
 uv pip install -r remote/requirements-mac.txt     # = 'lerobot[feetech]' + pyserial
 ```
 
@@ -361,6 +361,6 @@ Problems are printed as `[viewports] ...` and never stop the run.
 | Black screen in client | App not fully loaded yet, wrong `publicIp`, or UDP blocked |
 | `[VirtualLeader] waiting for teleop app on 127.0.0.1:54322` repeating | `joint_teleop_app.py` not running on the Mac, or the `ssh -R 54322` tunnel isn't up (step 10b) |
 | Teleop page says "waiting for sim" | Agent not started with `--teleop_device virtual`, or tunnel down |
-| Bottle renders black or grey | Translucency off; use the `Vials-Bottle` tasks, which enable it ([BOTTLE_SCENE.md](BOTTLE_SCENE.md)) |
+| Bottle renders black or grey | Translucency off; use the `Vials-Bottle` tasks, which enable it ([glassware.md](glassware.md)) |
 | `Encountered 1 file that should have been a pointer` | An LFS-tracked file was committed as a normal blob; `git add --renormalize <file>` and commit |
 | USD or texture loads fail, file is ~130 bytes | LFS pointer stub; run `git lfs pull` |

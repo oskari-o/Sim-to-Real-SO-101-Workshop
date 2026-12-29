@@ -8,7 +8,7 @@ beads : a RigidObjectCollection of small spheres. Plain rigid bodies, so they wo
         everything in Isaac Lab, and they're reset with the bottle.
 pbd   : a PhysX position-based-dynamics fluid (particle system + particle set), created on
         the USD stage before the simulation starts. Isaac Lab has no asset class for it, so
-        it's set up with PhysxSchema directly. Experimental: see BOTTLE_SCENE.md.
+        it's set up with PhysxSchema directly. Experimental: see docs/glassware.md.
 """
 from __future__ import annotations
 
