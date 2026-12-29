@@ -241,8 +241,9 @@ _build
 # Teleop Recorded Dataset
 /datasets/
 
-# Tests
-tests/
+# Tests (the upstream rule ignored tests/; our pure-Python tests live in /tests)
+**/tests/
+!/tests/
 
 # Docker history
 .isaac-lab-docker-history
