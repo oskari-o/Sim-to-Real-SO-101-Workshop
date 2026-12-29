@@ -13,17 +13,20 @@ Server-side setup (container, streaming, tunnels) is in [remote_host_setup.md](r
 | `asset_gen/make_bottle.py` | Generates the bottle USD procedurally from measured dimensions. Runs anywhere with `usd-core`; no Isaac needed. |
 | `asset_gen/requirements.txt` | Python deps for the generator. |
 | `source/robo_eval/tasks/glassware/fill.py` | Optional bead or PBD liquid fill for the bottle. |
-| `source/robo_eval/assets/usd/Bottle.usda` | The generated asset used by the tasks. |
-| `source/robo_eval/tasks/glassware/vials_bottle_env_cfg.py` | Scene, event and env configs for the new tasks. |
+| `source/robo_eval/assets/usd/Bottle.usda`, `BottleSpout.usda`, `Tumbler.usda` | The generated assets used by the tasks (`asset_gen/make_tumbler.py`, `make_spout.py` build the tumbler and spout). |
+| `source/robo_eval/tasks/glassware/vials_bottle_env_cfg.py` | Scene, event and env configs for the Vials-Bottle tasks. |
+| `source/robo_eval/tasks/glassware/glassware_env_cfg.py` | Scene, event and env configs for the Glassware tasks. |
 | `source/robo_eval/tasks/glassware/__init__.py` | The `gym.register` calls (hooked into the workshop's `tasks/__init__.py` with one import). |
 | `remote/joint_teleop_app.py` | Joint-slider teleop UI, runs on the Mac. Standard library only. |
 | `source/robo_eval/teleop/virtual_leader.py` | Sim-side stand-in for the leader arm that the slider app drives. |
+| `source/robo_eval/teleop/viewports.py` | Viewport cameras and layout at startup, from the `VIEWPORTS` variable. |
 | `source/sim_to_real_so101/scripts/lerobot_agent.py` | New `--teleop_device virtual` option. Default is still the physical leader. |
 
 New tasks:
 
 - `Lerobot-So101-Teleop-Vials-Bottle`: vials-to-rack scene plus the bottle.
 - `Lerobot-So101-Teleop-Vials-Bottle-DR`: the same with the course's domain randomization (HDRI, lights, robot colour, mat, cameras).
+- `Lerobot-So101-Teleop-Glassware` / `-DR`: mat, bottle with pour spout and tumbler only (see below).
 
 ## The bottle asset
 
@@ -201,11 +204,11 @@ Things to expect and check:
 - **`--disable_fabric`** is recommended. Particles have known rough edges with Fabric on Isaac Sim 5.x, and the reset writes particle positions back through USD. If the liquid doesn't return to the bottle on reset, the reset path isn't reaching PhysX in your build; restart the run to refill. `lerobot_agent.py` takes `--disable_fabric` too.
 - **Leaks or particles at rest jittering** mean the spacing is too coarse relative to the 2.5 mm walls, or there are too few solver iterations. Try `BOTTLE_PBD_SPACING_MM=2.0`, or regenerate the bottle with `--collider-wall 3`.
 - **Performance.** Watch the stream's frame rate and `nvidia-smi`. A few thousand particles should be fine on an L40S. The isosurface and smaller spacing are what get expensive.
-- **The particle API is set up through `PhysxSchema` directly.** If a schema attribute name differs in your Isaac Sim build, the traceback points at `spawn_pbd_liquid` in `bottle_fill.py`; paste it and it's a quick fix.
+- **The particle API is set up through `PhysxSchema` directly.** If a schema attribute name differs in your Isaac Sim build, the traceback points at `spawn_pbd_liquid` in `fill.py`; paste it and it's a quick fix.
 
-## Tumbler glass (asset only, not in a task yet)
+## Tumbler glass
 
-`asset_gen/make_tumbler.py` builds a cut-crystal tumbler modelled on the Riedel DSG Neat, with the same conventions as the bottle: Z-up, metres, origin at the centre of the underside, glass material, compound collider with an open interior, and the interior profile in customData so `utils/bottle_fill.py` can fill it. Defaults are the measured glass:
+`asset_gen/make_tumbler.py` builds a cut-crystal tumbler modelled on the Riedel DSG Neat, with the same conventions as the bottle: Z-up, metres, origin at the centre of the underside, glass material, compound collider with an open interior, and the interior profile in customData so `tasks/glassware/fill.py` can fill it. Defaults are the measured glass:
 
 | Part | Size |
 | --- | --- |

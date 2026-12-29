@@ -4,14 +4,14 @@ This fork runs the course's simulation and GPU work on a rented cloud GPU (teste
 
 The fork also adds a transparent bottle prop and `Vials-Bottle` tasks; see [glassware.md](glassware.md).
 
-Helper files in [`remote/`](remote/):
+Helper files in [`remote/`](../remote/):
 
 | File | Runs on | Purpose |
 | --- | --- | --- |
 | `run_teleop.sh` | server | Starts `teleop-docker` without X11, with all driver capabilities |
 | `preview_scene.py` | server, in container | Loads a course task with no arm connected, resets periodically |
 | `serial_bridge.py` | Mac | Exposes the leader arm's serial port over TCP |
-| `kit_env.sh` | server, in container | `source remote/kit_env.sh` sets `$KIT` (livestream flags), `PYTHONUNBUFFERED` and `VIEWPORTS` (viewport cameras/resolution set at startup, see `utils/viewports.py`) |
+| `kit_env.sh` | server, in container | `source remote/kit_env.sh` sets `$KIT` (livestream flags), `PYTHONUNBUFFERED` and `VIEWPORTS` (viewport cameras/resolution set at startup, see `source/robo_eval/teleop/viewports.py`) |
 | `joint_teleop_app.py` | Mac | Joint-slider teleop UI in the browser, used with `lerobot_agent.py --teleop_device virtual` |
 | `leader_sender.py` | Mac | Reads the leader arm locally and streams joint positions to the sim (recommended over `serial_bridge.py`) |
 
@@ -252,7 +252,7 @@ Recording works the same way with the course's `--repo_id`, `--repo_root` and `-
 
 ## 10b. Teleop without a leader arm: joint sliders
 
-`remote/joint_teleop_app.py` serves a page with one slider per joint, hold-to-move keys and record/reset buttons. On the server, `lerobot_agent.py --teleop_device virtual` replaces the leader arm with `utils/virtual_leader.py`. It returns the same values a leader arm reports, so the mapping and LeRobot recording are unchanged.
+`remote/joint_teleop_app.py` serves a page with one slider per joint, hold-to-move keys and record/reset buttons. On the server, `lerobot_agent.py --teleop_device virtual` replaces the leader arm with `source/robo_eval/teleop/virtual_leader.py`. It returns the same values a leader arm reports, so the mapping and LeRobot recording are unchanged.
 
 **Mac, terminal 1:** the app (standard library only, no venv needed)
 

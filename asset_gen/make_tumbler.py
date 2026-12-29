@@ -15,7 +15,7 @@ USD layout (same conventions as make_bottle.py):
   /Tumbler             Xform, defaultPrim, RigidBodyAPI + MassAPI (mass, COM, inertia from the mesh)
   /Tumbler/visuals     closed render mesh with real wall thickness, crystal glass material
   /Tumbler/collision   invisible compound collider: solid base + convex wall sectors, open interior
-  customData interior_r_m / interior_z_m: inside profile (floor to rim), used by utils/bottle_fill.py
+  customData interior_r_m / interior_z_m: inside profile (floor to rim), used by source/robo_eval/tasks/glassware/fill.py
 
   python3 make_tumbler.py -o Tumbler.usda --preview tumbler.png
   python3 make_tumbler.py --height 77 --diameter 70 --no-cuts
