@@ -14,13 +14,16 @@ configurable: `layout` picks a preset, `image_keys` / `state_keys` override it.
       observation/wrist_image  wrist camera
       observation/state        all joints
       prompt
-  layout="droid" (pi0-FAST-DROID / pi0.5-DROID):
+  layout="droid" (openpi's DroidInputs key names; official checkpoints expect a 7-joint Franka):
       observation/exterior_image_1_left, observation/wrist_image_left,
       observation/joint_position (arm joints), observation/gripper_position (gripper), prompt
 
 Actions: `action_kind` joint_pos | joint_delta | joint_velocity, in `units` (native | sim).
-Deltas are relative to the state at chunk start (openpi's DeltaActions), with the gripper
-absolute. Velocities (DROID) are integrated with `velocity_dt` per row. Extra action columns
+Use joint_pos (the default) even for checkpoints trained with openpi's DeltaActions: the server's
+AbsoluteActions output transform has already added the state back. joint_delta is only for datasets
+whose raw actions are per-step deltas; rows accumulate and the gripper stays absolute. Velocities
+are integrated with `velocity_dt` per row and must be physical (rad/s, or native units/s); DROID's
+normalized [-1, 1] velocity commands are not, so official DROID checkpoints need scaling first. Extra action columns
 (openpi pads to the model's action dim unless the output transform slices) are dropped.
 """
 from __future__ import annotations
@@ -118,6 +121,10 @@ class OpenPiPolicy(Policy):
     state_units: units of the state sent (native, i.e. what the training data stored, or sim).
     action_kind / units / absolute_joints / velocity_dt: how to read the returned actions.
     connect_timeout_s / timeout_s: websocket open / per-query receive timeouts.
+    first_timeout_s: timeout for the first query, which JIT-compiles the model on the server.
+
+    A timeout, server error or lost connection closes the socket and raises TimeoutError or
+    ConnectionError, which stops an eval run instead of scoring the remaining episodes as failures.
     """
 
     name = "openpi"
@@ -141,6 +148,7 @@ class OpenPiPolicy(Policy):
         velocity_dt: float | None = None,
         connect_timeout_s: float = 30.0,
         timeout_s: float = 30.0,
+        first_timeout_s: float = 300.0,
         conn: Any = None,
     ):
         super().__init__(embodiment)
@@ -158,38 +166,63 @@ class OpenPiPolicy(Policy):
         self.absolute_joints = tuple(absolute_joints if absolute_joints is not None else embodiment.gripper_indices)
         self.host, self.port, self.api_key = host, port, api_key
         self.connect_timeout_s, self.timeout_s = connect_timeout_s, timeout_s
+        self.first_timeout_s = first_timeout_s
+        self._answered = False
         self._conn = conn
         self.server_metadata: dict = {}
 
     # -- connection --------------------------------------------------------------------------
+    @property
+    def uri(self) -> str:
+        return self.host if self.host.startswith(("ws://", "wss://")) else f"ws://{self.host}:{self.port}"
+
     def connect(self) -> None:
-        if self._conn is None:
-            from websockets.sync.client import connect
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
 
-            uri = self.host if self.host.startswith("ws") else f"ws://{self.host}:{self.port}"
-            headers = {"Authorization": f"Api-Key {self.api_key}"} if self.api_key else None
-            try:
-                # entered as a context manager (closed in close()), as websockets >= 15 expects
-                self._conn = connect(uri, compression=None, max_size=None, additional_headers=headers,
-                                     open_timeout=self.connect_timeout_s).__enter__()
-            except (OSError, TimeoutError) as e:
-                raise ConnectionError(f"openpi server not reachable at {uri}: {e}") from e
-        self.server_metadata = unpackb(self._recv()) or {}
-
-    def _recv(self):
-        if self._conn is None:
-            raise RuntimeError("OpenPiPolicy is not connected; call connect() first")
+        self.close()
+        headers = {"Authorization": f"Api-Key {self.api_key}"} if self.api_key else None
         try:
-            return self._conn.recv(timeout=self.timeout_s)
+            # entered as a context manager (closed in close()), as newer websockets versions expect
+            self._conn = connect(self.uri, compression=None, max_size=None, additional_headers=headers,
+                                 open_timeout=self.connect_timeout_s).__enter__()
+        except (OSError, WebSocketException) as e:  # OSError includes TimeoutError
+            raise ConnectionError(f"cannot connect to the openpi server at {self.uri}: {e}") from e
+        self._answered = False
+        self.server_metadata = unpackb(self._exchange(None, self.connect_timeout_s)) or {}
+
+    def _exchange(self, data: bytes | None, timeout_s: float) -> bytes:
+        """Send `data` (if any) and return the server's next message.
+
+        Any failure closes the connection. After a timeout the late reply would otherwise be read
+        as the answer to the next query, and the openpi server closes after reporting an error.
+        """
+        from websockets.exceptions import WebSocketException
+
+        if self._conn is None:
+            raise ConnectionError("OpenPiPolicy is not connected; call connect() first")
+        try:
+            if data is not None:
+                self._conn.send(data)
+            message = self._conn.recv(timeout=timeout_s)
         except TimeoutError as e:
-            raise TimeoutError(f"openpi server did not answer within {self.timeout_s} s") from e
+            self.close()
+            raise TimeoutError(f"openpi server did not answer within {timeout_s} s") from e
+        except (OSError, WebSocketException) as e:
+            self.close()
+            raise ConnectionError(f"lost the connection to the openpi server: {e}") from e
+        except BaseException:  # e.g. Ctrl-C between send and recv
+            self.close()
+            raise
+        if isinstance(message, str):  # the server sends its traceback as text, then closes
+            self.close()
+            raise ConnectionError(f"openpi server error:\n{message}")
+        return message
 
     def close(self) -> None:
-        if self._conn is not None:
-            try:
-                self._conn.close()
-            finally:
-                self._conn = None
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            conn.close()
 
     # -- inference ---------------------------------------------------------------------------
     def build_request(self, obs: Observation) -> dict:
@@ -219,7 +252,7 @@ class OpenPiPolicy(Policy):
         if self.action_kind == "joint_pos":
             return ActionChunk(a, ActionSpace(ActionKind.JOINT_POS, self.units))
         if self.action_kind == "joint_delta":
-            return ActionChunk(a, ActionSpace(ActionKind.JOINT_DELTA, self.units, DeltaAnchor.CHUNK_START,
+            return ActionChunk(a, ActionSpace(ActionKind.JOINT_DELTA, self.units, DeltaAnchor.CUMULATIVE,
                                               absolute_joints=self.absolute_joints))
         # joint_velocity: per-row velocity * dt, integrated row by row; absolute joints pass through
         d = a.copy()
@@ -229,15 +262,12 @@ class OpenPiPolicy(Policy):
                                           absolute_joints=self.absolute_joints))
 
     def infer(self, obs: Observation) -> ActionChunk:
-        if self._conn is None:
-            raise RuntimeError("OpenPiPolicy is not connected; call connect() first")
-        self._conn.send(packb(self.build_request(obs)))
-        response = self._recv()
-        if isinstance(response, str):
-            raise RuntimeError(f"openpi server error:\n{response}")
+        timeout_s = self.timeout_s if self._answered else max(self.timeout_s, self.first_timeout_s)
+        response = self._exchange(packb(self.build_request(obs)), timeout_s)
+        self._answered = True
         return self.parse_response(unpackb(response))
 
     def describe(self) -> dict:
-        return {"policy": self.name, "server": f"{self.host}:{self.port}", "image_keys": self.image_keys,
+        return {"policy": self.name, "server": self.uri, "image_keys": self.image_keys,
                 "state_keys": self.state_keys, "action_kind": self.action_kind, "units": self.units.value,
                 "server_metadata": {k: v for k, v in self.server_metadata.items() if isinstance(v, (str, int, float, bool))}}

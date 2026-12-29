@@ -63,10 +63,10 @@ def test_action_kinds():
     assert pos.actions.shape == (3, 6) and pos.space.kind == ActionKind.JOINT_POS
 
     delta = make_policy("openpi", SO101, conn=object(), action_kind="joint_delta").parse_response({"actions": a})
-    assert delta.space.delta_anchor == DeltaAnchor.CHUNK_START and delta.space.absolute_joints == (5,)
+    assert delta.space.delta_anchor == DeltaAnchor.CUMULATIVE and delta.space.absolute_joints == (5,)
     t = SO101.to_sim_joint_targets(delta, HOME)
     nat0 = so101.to_native(HOME)
-    np.testing.assert_allclose(so101.to_native(t)[:, 0], nat0[0] + np.array([1, 2, 3]))  # relative to chunk start
+    np.testing.assert_allclose(so101.to_native(t)[:, 0], nat0[0] + np.array([1, 3, 6]))  # per-step deltas add up
     np.testing.assert_allclose(so101.to_native(t)[:, 5], 40)  # gripper absolute
 
     vel = make_policy("openpi", SO101, conn=object(), action_kind="joint_velocity", units="sim",
@@ -112,8 +112,9 @@ def test_websocket_roundtrip_and_errors():
             obs = unpackb(msg)
             seen.append(obs)
             if obs["prompt"] == "fail":
-                conn.send("Traceback: boom")  # openpi sends errors as text frames
-                continue
+                conn.send("Traceback: boom")  # the real server sends the traceback, then closes
+                conn.close(1011, "Internal server error")
+                return
             conn.send(packb({"actions": np.tile(so101.to_native(HOME), (10, 1)).astype(np.float32),
                              "policy_timing": {"infer_ms": 12.0}}))
 
@@ -129,8 +130,13 @@ def test_websocket_roundtrip_and_errors():
         np.testing.assert_allclose(target, HOME, atol=1e-5)
         assert seen[0]["prompt"] == "stack the cubes" and seen[0]["observation/image"].shape == (224, 224, 3)
         pol.reset("fail")
-        with pytest.raises(RuntimeError, match="boom"):
+        with pytest.raises(ConnectionError, match="boom"):
             pol.infer(_obs())
+        with pytest.raises(ConnectionError, match="not connected"):
+            pol.infer(_obs())
+        pol.connect()  # reconnecting works
+        pol.reset("again")
+        assert len(pol.infer(_obs())) == 10
     finally:
         pol.close()
         server.shutdown()
@@ -146,7 +152,7 @@ def test_connect_errors():
         port = s.getsockname()[1]
     with pytest.raises(ConnectionError):
         make_policy("openpi", SO101, host="127.0.0.1", port=port, connect_timeout_s=2).connect()
-    with pytest.raises(RuntimeError, match="connect"):
+    with pytest.raises(ConnectionError, match="connect"):
         make_policy("openpi", SO101).infer(_obs())
 
 
@@ -157,7 +163,7 @@ def test_server_that_never_answers_times_out():
             pass  # swallow requests
 
     server, thread, port = _serve(handler)
-    pol = make_policy("openpi", SO101, host="127.0.0.1", port=port, timeout_s=0.3)
+    pol = make_policy("openpi", SO101, host="127.0.0.1", port=port, timeout_s=0.3, first_timeout_s=0.3)
     try:
         pol.connect()
         with pytest.raises(TimeoutError):
@@ -166,3 +172,58 @@ def test_server_that_never_answers_times_out():
         pol.close()
         server.shutdown()
         thread.join(timeout=5)
+
+
+def test_late_reply_is_never_used_for_the_next_query():
+    release = threading.Event()
+
+    def handler(conn):
+        conn.send(packb({}))
+        for msg in conn:
+            if unpackb(msg)["prompt"] == "slow":
+                release.wait(5)
+                value = 1.0
+            else:
+                value = 2.0
+            conn.send(packb({"actions": np.full((1, 6), value)}))
+
+    server, thread, port = _serve(handler)
+    pol = make_policy("openpi", SO101, host="127.0.0.1", port=port, timeout_s=0.3, first_timeout_s=0.3)
+    try:
+        pol.connect()
+        pol.reset("slow")
+        with pytest.raises(TimeoutError):
+            pol.infer(_obs())
+        release.set()
+        with pytest.raises(ConnectionError):
+            pol.infer(_obs())  # closed, not silently out of step
+        pol.connect()
+        pol.reset("fast")
+        np.testing.assert_allclose(pol.infer(_obs()).actions, 2.0)
+    finally:
+        release.set()
+        pol.close()
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+def test_first_query_gets_the_longer_timeout():
+    class Conn:
+        def __init__(self):
+            self.timeouts = []
+
+        def send(self, data):
+            pass
+
+        def recv(self, timeout):
+            self.timeouts.append(timeout)
+            return packb({"actions": np.zeros((1, 6))})
+
+        def close(self):
+            pass
+
+    conn = Conn()
+    pol = make_policy("openpi", SO101, conn=conn, timeout_s=5, first_timeout_s=99)
+    pol.infer(_obs())
+    pol.infer(_obs())
+    assert conn.timeouts == [99, 5]

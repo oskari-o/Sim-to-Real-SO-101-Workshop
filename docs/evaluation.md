@@ -76,8 +76,11 @@ openpi's LeRobot-format fine-tuning configs use; `droid`: the DROID keys with ar
 separated). `image_keys` (`{camera: key}`) and `state_keys` (`{key: [joint indices]}`) override it.
 Images are resized with padding to 224×224 on the client, like openpi's examples.
 
-`action_kind` says how to read the returned chunk: `joint_pos`, `joint_delta` (relative to the state
-at chunk start, gripper absolute, as openpi's `DeltaActions`), or `joint_velocity` with
-`velocity_dt` (DROID checkpoints output joint velocities). `units` is `native` (the dataset's,
+`action_kind` says how to read the returned chunk. Use `joint_pos` (default) even if the checkpoint
+was trained with openpi's `DeltaActions`: the server converts back to absolute targets before
+replying. `joint_delta` is for datasets whose raw actions are per-step deltas (accumulated, gripper
+absolute). `joint_velocity` integrates physical velocities with `velocity_dt`; official DROID
+checkpoints output normalized velocity commands for a 7-joint Franka, so they need their own
+scaling and don't fit the SO-101. `units` is `native` (the dataset's,
 default) or `sim`. The websocket protocol is openpi-client's, implemented here so the sim
 container only needs `websockets` and `msgpack`.
