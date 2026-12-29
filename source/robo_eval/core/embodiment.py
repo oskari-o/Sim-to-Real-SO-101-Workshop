@@ -11,7 +11,7 @@ from typing import Any, Callable, Mapping
 
 import numpy as np
 
-from .spaces import ActionKind, ActionSpace, Units
+from .spaces import ActionKind, ActionSpace, DeltaAnchor, GripperMode, Units
 from .types import ActionChunk
 
 
@@ -37,8 +37,14 @@ class EmbodimentSpec:
     native_joint_names: names of the same joints in the embodiment's main dataset ecosystem
         (e.g. LeRobot's "shoulder_pan.pos"); same order as joint_names.
     to_native / from_native: (..., J) array conversions sim units <-> native units.
+    arms: {arm name: joint indices incl. its gripper}; one entry for single-arm robots, two for
+        bimanual ones. Default: a single arm "arm" with every joint.
+    gripper_open / gripper_closed: gripper joint values (sim units, one per gripper joint) for
+        policies that output binary or 0..1 gripper commands.
     aliases: per-ecosystem metadata, e.g. {"lerobot": {"robot_type": ...}, "gr00t": {...}}.
     reach_m: rough horizontal reach of the arm; task layouts scale with it.
+
+    The dict-valued fields are excluded from hashing, so specs can be dict keys / cached on.
     """
 
     name: str
@@ -49,7 +55,10 @@ class EmbodimentSpec:
     native_joint_names: tuple[str, ...] | None = None
     to_native: Callable[[np.ndarray], np.ndarray] = _identity
     from_native: Callable[[np.ndarray], np.ndarray] = _identity
-    aliases: Mapping[str, Any] = field(default_factory=dict)
+    arms: Mapping[str, tuple[int, ...]] = field(default_factory=dict, hash=False)
+    gripper_open: tuple[float, ...] = ()
+    gripper_closed: tuple[float, ...] = ()
+    aliases: Mapping[str, Any] = field(default_factory=dict, hash=False)
     reach_m: float = 0.0
     description: str = ""
 
@@ -66,6 +75,15 @@ class EmbodimentSpec:
             raise ValueError(f"{self.name}: native_joint_names must match joint_names in length")
         if len({c.name for c in self.cameras}) != len(self.cameras):
             raise ValueError(f"{self.name}: duplicate camera names")
+        if not self.arms:
+            object.__setattr__(self, "arms", {"arm": tuple(range(n))})
+        for arm, idx in self.arms.items():
+            if any(not 0 <= i < n for i in idx):
+                raise ValueError(f"{self.name}: arm {arm!r} has joint indices outside 0..{n - 1}")
+        g = len(self.gripper_joint_names)
+        for label, vals in (("gripper_open", self.gripper_open), ("gripper_closed", self.gripper_closed)):
+            if vals and len(vals) != g:
+                raise ValueError(f"{self.name}: {label} needs {g} values (one per gripper joint)")
 
     # -- structure -------------------------------------------------------------------------
     @property
@@ -95,7 +113,10 @@ class EmbodimentSpec:
         """Sim joint positions -> {native joint name: native value}."""
         if self.native_joint_names is None:
             raise ValueError(f"{self.name} has no native joint names")
-        q = self.to_native(self._check(q_sim))
+        q = self._check(q_sim)
+        if q.ndim != 1:
+            raise ValueError(f"{self.name}: native_dict takes one (J,) joint vector, got {q.shape}")
+        q = self.to_native(q)
         return {k: float(v) for k, v in zip(self.native_joint_names, q)}
 
     def from_native_dict(self, values: Mapping[str, float]) -> np.ndarray:
@@ -111,25 +132,37 @@ class EmbodimentSpec:
     def to_sim_joint_targets(self, chunk: ActionChunk, current_q_sim: np.ndarray) -> np.ndarray:
         """Turn a joint-space chunk into (T, J) absolute joint targets in sim units.
 
-        Deltas are applied cumulatively from the current position, so row t is
-        current + sum(deltas[:t+1]). End-effector chunks need IK, which lives on the sim side.
+        current_q_sim: (J,) joint positions when the chunk was predicted (one env, not a batch).
+        JOINT_DELTA rows are relative to current_q_sim (DeltaAnchor.CHUNK_START) or to the
+        previous row (CUMULATIVE), computed in the chunk's units and converted once at the end;
+        joints in `absolute_joints` are taken as is. Gripper modes UNIT / BINARY are not handled
+        here yet (they need a single gripper column). End-effector chunks need IK, which lives
+        on the sim side.
         """
         a = chunk.actions
-        if a.shape[1] != self.num_joints:
-            raise ValueError(f"{self.name}: action dim {a.shape[1]} != {self.num_joints} joints ({chunk.space})")
         space: ActionSpace = chunk.space
         if not space.is_joint:
             raise NotImplementedError(f"{space} needs IK; convert it on the sim side")
+        if space.gripper != GripperMode.JOINT:
+            raise NotImplementedError(f"gripper mode {space.gripper.value} is not supported for joint chunks yet")
+        if a.shape[1] != self.num_joints:
+            raise ValueError(f"{self.name}: action dim {a.shape[1]} != {self.num_joints} joints ({space})")
         q0 = self._check(current_q_sim)
+        if q0.ndim != 1:
+            raise ValueError(f"{self.name}: current_q_sim must be (J,), got {q0.shape}")
+        native = space.units == Units.NATIVE
         if space.kind == ActionKind.JOINT_POS:
-            return self.from_native(a) if space.units == Units.NATIVE else a.copy()
-        # JOINT_DELTA: accumulate in the action's units, then convert once
-        if space.units == Units.NATIVE:
-            return self.from_native(self.to_native(q0)[None, :] + np.cumsum(a, axis=0))
-        return q0[None, :] + np.cumsum(a, axis=0)
+            return self.from_native(a) if native else a.copy()
+        ref = self.to_native(q0) if native else q0
+        deltas = np.cumsum(a, axis=0) if space.delta_anchor == DeltaAnchor.CUMULATIVE else a
+        out = ref[None, :] + deltas
+        if space.absolute_joints:
+            idx = list(space.absolute_joints)
+            out[:, idx] = a[:, idx]
+        return self.from_native(out) if native else out
 
     def _check(self, q: np.ndarray) -> np.ndarray:
         q = np.asarray(q, dtype=np.float64)
-        if q.shape[-1] != self.num_joints:
+        if q.ndim == 0 or q.shape[-1] != self.num_joints:
             raise ValueError(f"{self.name}: expected {self.num_joints} joint values, got shape {q.shape}")
         return q

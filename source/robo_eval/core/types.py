@@ -16,7 +16,8 @@ class Observation:
     joint_pos: (J,) joint positions in sim units (rad / m), in `EmbodimentSpec.joint_names` order.
     images: camera name (as in `EmbodimentSpec.cameras`) -> (H, W, 3) uint8 RGB.
     instruction: the language instruction for this episode.
-    ee_pose: optional (7,) end-effector pose in the robot base frame: xyz (m) + quaternion wxyz.
+    ee_pose: optional end-effector pose(s) in the robot base frame, xyz (m) + quaternion wxyz:
+        (7,) for one arm, (A, 7) for A arms in `EmbodimentSpec.arms` order.
     """
 
     joint_pos: np.ndarray
@@ -28,6 +29,7 @@ class Observation:
 
     def __post_init__(self) -> None:
         self.joint_pos = np.asarray(self.joint_pos, dtype=np.float64).reshape(-1)
+        self.images = dict(self.images)  # don't write into the caller's dict
         for name, img in self.images.items():
             img = np.asarray(img)
             if img.ndim != 3 or img.shape[-1] != 3:
@@ -36,9 +38,9 @@ class Observation:
                 raise ValueError(f"image {name!r} must be uint8 RGB, got {img.dtype}")
             self.images[name] = img
         if self.ee_pose is not None:
-            self.ee_pose = np.asarray(self.ee_pose, dtype=np.float64).reshape(-1)
-            if self.ee_pose.shape != (7,):
-                raise ValueError(f"ee_pose must be (7,) xyz + quat wxyz, got {self.ee_pose.shape}")
+            self.ee_pose = np.asarray(self.ee_pose, dtype=np.float64)
+            if self.ee_pose.ndim not in (1, 2) or self.ee_pose.shape[-1] != 7:
+                raise ValueError(f"ee_pose must be (7,) or (A, 7) xyz + quat wxyz, got {self.ee_pose.shape}")
 
 
 @dataclass

@@ -21,8 +21,8 @@ class TaskSpec:
     id: str
     description: str
     instructions: tuple[str, ...]
-    envs: Mapping[str, Mapping[str, str]]
-    teleop_envs: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    envs: Mapping[str, Mapping[str, str]] = field(hash=False)
+    teleop_envs: Mapping[str, Mapping[str, str]] = field(default_factory=dict, hash=False)
     success_term: str | None = "success"
     source: str = "robo_eval"
 

@@ -62,6 +62,10 @@ SO101 = EmbodimentSpec(
         CameraSpec("external_D455", role="third_person", height=480, width=640),
     ),
     native_joint_names=LEROBOT_JOINTS,
+    # Jaw range ends; for binary / 0..1 gripper outputs. Closed = range minimum is inferred from
+    # the home pose (jaw -0.15 rad, the packed arm, sits next to the -10 deg end); check on the real arm.
+    gripper_open=(float(np.radians(USD_RANGE_DEG["gripper"][1])),),
+    gripper_closed=(float(np.radians(USD_RANGE_DEG["gripper"][0])),),
     to_native=to_native,
     from_native=from_native,
     aliases={

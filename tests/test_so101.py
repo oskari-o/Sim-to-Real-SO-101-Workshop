@@ -1,7 +1,9 @@
-"""SO-101 spec: conversions match the workshop's LeRobotSO101Interface, constants stay in sync.
+"""SO-101 spec: constants stay in sync with the workshop, conversions agree with its formula.
 
-The workshop module imports lerobot and torch at import time, so its constants are read with `ast`
-from the source file instead of importing it.
+The workshop module imports lerobot and torch at import time, so its constants (joint ranges,
+joint order, home pose) are read with `ast` from the source and compared exactly. The conversion
+formula is a hand-copied numpy port of get_mapped_actions_vectorized: a change to the workshop's
+constants fails these tests, a change to its formula would not.
 """
 import ast
 import math
@@ -35,7 +37,7 @@ def _so101_init_joint_pos():
 
 
 def _workshop_native_to_rad(raw):
-    """Verbatim numpy port of LeRobotSO101Interface.get_mapped_actions_vectorized."""
+    """Hand-copied numpy port of LeRobotSO101Interface.get_mapped_actions_vectorized."""
     mapping = _class_constant(WORKSHOP / "utils" / "lerobot_interface.py", "LeRobotSO101Interface", "SO101_USD_MAPPING")
     order = _class_constant(WORKSHOP / "utils" / "lerobot_interface.py", "LeRobotSO101Interface", "SO101_JOINT_ORDER")
     names = [j.split(".")[0] for j in order]
@@ -80,3 +82,15 @@ def test_registered_spec():
     assert [c.name for c in e.cameras] == ["ego", "external_D455"]
     d = e.native_dict(np.array(so101.HOME_RAD))
     assert list(d) == list(so101.LEROBOT_JOINTS)
+
+
+def test_native_delta_on_so101():
+    from robo_eval.core import ActionChunk, ActionKind, ActionSpace, Units
+
+    e = get_embodiment("so101")
+    q0 = np.array(so101.HOME_RAD)
+    delta = np.zeros((1, 6))
+    delta[0, 0] = 10.0  # +10 native on shoulder_pan = 10/200 of a 220 deg range = 11 deg
+    out = e.to_sim_joint_targets(ActionChunk(delta, ActionSpace(ActionKind.JOINT_DELTA, Units.NATIVE)), q0)
+    assert out[0, 0] - q0[0] == pytest.approx(np.radians(11.0))
+    np.testing.assert_allclose(out[0, 1:], q0[1:])

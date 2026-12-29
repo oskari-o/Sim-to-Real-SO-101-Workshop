@@ -6,11 +6,21 @@ from robo_eval.core import (
     ActionKind,
     ActionSpace,
     CameraSpec,
+    DeltaAnchor,
     EmbodimentSpec,
+    GripperMode,
     Observation,
     Registry,
     Units,
 )
+
+
+def _to_native(q):
+    return np.asarray(q) * 10.0 + 5.0
+
+
+def _from_native(q):
+    return (np.asarray(q) - 5.0) / 10.0
 
 
 def _toy(**kw):
@@ -20,8 +30,8 @@ def _toy(**kw):
         gripper_joint_names=("g",),
         home_joint_pos=(0.0, 0.0, 0.0),
         native_joint_names=("A", "B", "G"),
-        to_native=lambda q: np.asarray(q) * 10.0,
-        from_native=lambda q: np.asarray(q) / 10.0,
+        to_native=_to_native,
+        from_native=_from_native,
         cameras=(CameraSpec("wrist", "wrist", 4, 4),),
     )
     base.update(kw)
@@ -54,7 +64,7 @@ def test_embodiment_validation():
 def test_native_dict_roundtrip():
     e = _toy()
     d = e.native_dict([0.1, 0.2, 0.3])
-    assert list(d) == ["A", "B", "G"] and d["B"] == pytest.approx(2.0)
+    assert list(d) == ["A", "B", "G"] and d["B"] == pytest.approx(7.0)
     np.testing.assert_allclose(e.from_native_dict(d), [0.1, 0.2, 0.3])
     with pytest.raises(KeyError):
         e.from_native_dict({"A": 1.0})
@@ -64,15 +74,44 @@ def test_native_dict_roundtrip():
     "space,actions,expected",
     [
         (ActionSpace(ActionKind.JOINT_POS, Units.SIM), [[1, 2, 3]], [[1, 2, 3]]),
-        (ActionSpace(ActionKind.JOINT_POS, Units.NATIVE), [[10, 20, 30]], [[1, 2, 3]]),
-        (ActionSpace(ActionKind.JOINT_DELTA, Units.SIM), [[1, 0, 0], [1, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
-        (ActionSpace(ActionKind.JOINT_DELTA, Units.NATIVE), [[10, 0, 0], [10, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
+        (ActionSpace(ActionKind.JOINT_POS, Units.NATIVE), [[15, 25, 35]], [[1, 2, 3]]),
+        # chunk-start anchored (openpi / GR00T): every row relative to the state at prediction time
+        (ActionSpace(ActionKind.JOINT_DELTA, Units.SIM), [[1, 0, 0], [2, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
+        (ActionSpace(ActionKind.JOINT_DELTA, Units.NATIVE), [[10, 0, 0], [20, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
+        # cumulative: each row relative to the previous one
+        (ActionSpace(ActionKind.JOINT_DELTA, Units.SIM, DeltaAnchor.CUMULATIVE), [[1, 0, 0], [1, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
+        (ActionSpace(ActionKind.JOINT_DELTA, Units.NATIVE, DeltaAnchor.CUMULATIVE), [[10, 0, 0], [10, 0, 0]], [[1.5, 0.5, 0.5], [2.5, 0.5, 0.5]]),
+        # gripper absolute inside a delta chunk (openpi's mask); native 25 -> sim 2.0
+        (ActionSpace(ActionKind.JOINT_DELTA, Units.NATIVE, absolute_joints=(2,)), [[10, 0, 25]], [[1.5, 0.5, 2.0]]),
     ],
 )
 def test_to_sim_joint_targets(space, actions, expected):
     e = _toy()
     out = e.to_sim_joint_targets(ActionChunk(np.array(actions, float), space), [0.5, 0.5, 0.5])
     np.testing.assert_allclose(out, expected)
+
+
+def test_batched_state_rejected():
+    e = _toy()
+    with pytest.raises(ValueError, match=r"\(J,\)"):
+        e.to_sim_joint_targets(ActionChunk(np.zeros((2, 3)), ActionSpace()), np.zeros((2, 3)))
+    with pytest.raises(ValueError):
+        e.native_dict(np.zeros((1, 3)))
+
+
+def test_unsupported_gripper_mode():
+    with pytest.raises(NotImplementedError):
+        _toy().to_sim_joint_targets(ActionChunk(np.zeros((1, 3)), ActionSpace(gripper=GripperMode.BINARY)), [0, 0, 0])
+
+
+def test_specs_hashable_and_arms_default():
+    e = _toy()
+    assert {e: 1}[e] == 1
+    assert e.arms == {"arm": (0, 1, 2)}
+    with pytest.raises(ValueError, match="outside"):
+        _toy(arms={"left": (0, 7)})
+    with pytest.raises(ValueError, match="gripper_open"):
+        _toy(gripper_open=(0.0, 1.0))
 
 
 def test_ee_actions_need_ik():
@@ -106,3 +145,9 @@ def test_observation_validation():
         Observation(joint_pos=[0], images={"cam": np.zeros((2, 2), np.uint8)})
     with pytest.raises(ValueError, match="ee_pose"):
         Observation(joint_pos=[0], ee_pose=[0, 0, 0])
+    assert Observation(joint_pos=[0], ee_pose=np.zeros((2, 7))).ee_pose.shape == (2, 7)  # bimanual
+    imgs = {"cam": np.zeros((2, 2, 3), np.uint8).tolist()}
+    Observation(joint_pos=[0], images={"cam": np.zeros((2, 2, 3), np.uint8)})
+    with pytest.raises(ValueError):
+        Observation(joint_pos=[0], images=imgs)  # list -> int64 array, rejected
+    assert isinstance(imgs["cam"], list)  # caller's dict untouched
