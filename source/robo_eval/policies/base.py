@@ -57,11 +57,18 @@ class PolicyRunner:
         policy's default_action_horizon).
     convert: (chunk, obs at query time) -> (T, J) sim joint targets. Default: the embodiment's
         joint-space conversion. End-effector policies pass a sim-side IK converter here.
+    steps_per_action: env steps each action row is held for. Match the policy's control rate to
+        the env's: the workshop SO-101 envs step at 60 Hz and its recorder stores one row per env
+        step, so sim-trained checkpoints use 1; a model trained on real 30 Hz data needs 2.
 
     Latencies are cleared on reset(); read them before resetting for the next episode.
     """
 
-    def __init__(self, policy: Policy, action_horizon: int | None = None, convert: ChunkConverter | None = None):
+    def __init__(self, policy: Policy, action_horizon: int | None = None, convert: ChunkConverter | None = None,
+                 steps_per_action: int = 1):
+        if steps_per_action < 1:
+            raise ValueError("steps_per_action must be >= 1")
+        self.steps_per_action = steps_per_action
         self.policy = policy
         self.embodiment = policy.embodiment
         self.action_horizon = policy.default_action_horizon if action_horizon is None else action_horizon
@@ -82,7 +89,8 @@ class PolicyRunner:
             self.latencies_s.append(time.perf_counter() - t0)
             chunk = chunk.truncate(self.action_horizon)
             targets = self.convert(chunk, obs)
-            self._queue.extend(targets)
+            for row in targets:
+                self._queue.extend([row] * self.steps_per_action)
         return self._queue.popleft()
 
     @property
