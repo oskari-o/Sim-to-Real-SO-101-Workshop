@@ -53,8 +53,8 @@ class IsaacLabEvalEnv:
     Reads joint positions from obs["policy"][joint_pos_key] and RGB images from
     obs["visual"]["rgb_<camera>"] for the embodiment's cameras. Success is read from the
     termination term `success_term` (TerminationManager.get_term), so a failure termination is
-    never counted as success. Falls back to "terminated and not truncated" if the env has no such
-    term, which is what the workshop's lerobot_eval.py counts.
+    never counted as success. With success_term=None it falls back to "terminated and not
+    truncated" (the workshop lerobot_eval.py rule); a declared term the env lacks is an error.
     """
 
     def __init__(self, env, embodiment: EmbodimentSpec, instruction: str, success_term: str | None = "success",
@@ -76,8 +76,9 @@ class IsaacLabEvalEnv:
         tm = getattr(self.unwrapped, "termination_manager", None)
         self._has_success_term = bool(tm is not None and success_term and success_term in tm.active_terms)
         if success_term and not self._has_success_term:
-            print(f"[robo_eval] WARNING: env has no termination term {success_term!r}; "
-                  "counting 'terminated and not truncated' as success")
+            have = list(tm.active_terms) if tm is not None else []
+            raise ValueError(f"env has no termination term {success_term!r} (has {have}); "
+                             "pick the task's eval gym id or pass success_term=None")
 
     def _observation(self, obs: dict) -> Observation:
         q = obs["policy"][self.joint_pos_key][0].detach().cpu().numpy()

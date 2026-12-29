@@ -129,3 +129,38 @@ def test_to_uint8_rgb():
     assert to_uint8_rgb(np.full((2, 2, 3), 128.0))[0, 0, 0] == 128
     with pytest.raises(ValueError):
         to_uint8_rgb(np.zeros((2, 2)))
+
+
+def test_writer_handles_numpy_and_nan_and_fails_early(tmp_path):
+    run = _run()
+    run.policy_info = {"temperature": np.float32(0.5), "bad": float("nan"), "arr": np.arange(2)}
+    w = ResultsWriter(str(tmp_path / "r.jsonl"), run)
+    w.write(0, run_episode(ReachEnv(max_steps=3), PolicyRunner(make_policy("hold", SO101)), "x", warmup_steps=0))
+    w.close()
+    line = (tmp_path / "r.jsonl").read_text()
+    assert "NaN" not in line
+    row = json.loads(line)
+    assert row["policy_info"] == {"temperature": 0.5, "bad": None, "arr": [0, 1]}
+
+
+def test_summary_flags_repeated_seeds_and_splits_settings(tmp_path):
+    path = tmp_path / "r.jsonl"
+    for horizon in (0, 0, 8):  # same seed twice, then a different horizon
+        run = _run()
+        run.action_horizon = horizon
+        w = ResultsWriter(str(path), run)
+        for ep in range(2):
+            w.write(ep, run_episode(ReachEnv(max_steps=30), PolicyRunner(GoTo(SO101)), "x", warmup_steps=0))
+        w.close()
+    summary = summarize(read_results([str(path)]))
+    assert len(summary) == 2  # horizons kept apart
+    by_h = {s["action_horizon"]: s for s in summary}
+    assert by_h["0"]["episodes"] == 4 and by_h["0"]["duplicates"] == 2
+    assert by_h["8"]["duplicates"] == 0
+    table = markdown_table(summary)
+    assert "repeated seed/episode" in table and "listed separately" in table
+
+
+def test_report_missing_files(tmp_path):
+    with pytest.raises(SystemExit, match="no results files"):
+        report_main([str(tmp_path / "nothing*.jsonl")])

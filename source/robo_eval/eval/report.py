@@ -17,7 +17,13 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("paths", nargs="+", help="results .jsonl files (globs are expanded)")
     ap.add_argument("--json", action="store_true", help="print the summary as JSON")
     args = ap.parse_args(argv)
-    paths = sorted({p for pattern in args.paths for p in (glob.glob(pattern) or [pattern])})
+    paths, missing = set(), []
+    for pattern in args.paths:
+        found = glob.glob(pattern)
+        paths.update(found) if found else missing.append(pattern)
+    if missing:
+        raise SystemExit(f"no results files match: {', '.join(missing)}")
+    paths = sorted(paths)
     summary = summarize(read_results(paths))
     print(json.dumps(summary, indent=2) if args.json else markdown_table(summary))
 

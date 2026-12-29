@@ -33,6 +33,7 @@ class RunInfo:
     instruction: str
     seed: int
     action_horizon: int
+    warmup_steps: int = 10
     run_id: str = field(default_factory=lambda: time.strftime("%Y%m%d-%H%M%S"))
     git_commit: str = field(default_factory=lambda: _git_commit())
     host: str = field(default_factory=platform.node)
@@ -48,12 +49,27 @@ def _git_commit() -> str:
         return ""
 
 
+def _jsonable(obj):
+    """json.dumps fallback: numpy scalars/arrays to Python values, anything else to str."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    return str(obj)
+
+
+def _dumps(obj) -> str:
+    # round-trip through the fallback, then forbid NaN/inf so every line is strict JSON (jq etc.)
+    return json.dumps(json.loads(json.dumps(obj, default=_jsonable), parse_constant=lambda c: None), allow_nan=False)
+
+
 class ResultsWriter:
     """Appends one JSON line per episode and flushes, so a crashed run keeps what it finished."""
 
     def __init__(self, path: str, run: RunInfo):
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self.path, self.run = path, run
+        _dumps(asdict(run))  # fail before the first episode, not after it
         self._f = open(path, "a", encoding="utf-8")
 
     def write(self, episode: int, result: EpisodeResult) -> dict:
@@ -71,7 +87,7 @@ class ResultsWriter:
             "latency_max_s": round(float(lat.max()), 4) if lat.size else None,
             "error": result.error,
         }
-        self._f.write(json.dumps(row) + "\n")
+        self._f.write(_dumps(row) + "\n")
         self._f.flush()
         return row
 
@@ -99,22 +115,34 @@ def wilson_interval(successes: int, n: int, z: float = 1.96) -> tuple[float, flo
 
 
 GROUP_KEYS = ("task", "variant", "embodiment", "policy", "label")
+# Rows that differ in these are never pooled: they'd be different experiments under one name.
+SETTING_KEYS = ("gym_id", "instruction", "action_horizon", "steps_per_action", "warmup_steps")
 
 
 def summarize(rows: list[dict], group_keys: tuple[str, ...] = GROUP_KEYS) -> list[dict]:
+    """One summary per group. `duplicates` counts episodes whose (seed, episode) already appeared
+    in the group: re-running a seed repeats nearly the same resets, so those episodes are not
+    independent and the confidence interval is too narrow. Use another --seed or --label."""
+    keys = tuple(group_keys) + tuple(k for k in SETTING_KEYS if k not in group_keys)
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
-        groups[tuple(r.get(k, "") for k in group_keys)].append(r)
+        groups[tuple("" if r.get(k) is None else str(r.get(k)) for k in keys)].append(r)
     out = []
     for key, rs in sorted(groups.items()):
         n = len(rs)
+        seen, duplicates = set(), 0
+        for r in rs:
+            ident = (r.get("seed"), r.get("episode"))
+            duplicates += ident in seen
+            seen.add(ident)
         k = sum(bool(r["success"]) for r in rs)
         lo, hi = wilson_interval(k, n)
         lat = [r["latency_mean_s"] for r in rs if r.get("latency_mean_s") is not None]
         succ_steps = [r["steps"] for r in rs if r["success"]]
         out.append({
-            **dict(zip(group_keys, key)),
+            **dict(zip(keys, key)),
             "episodes": n,
+            "duplicates": duplicates,
             "successes": k,
             "success_rate": k / n,
             "ci_low": lo,
@@ -132,9 +160,17 @@ def markdown_table(summary: list[dict]) -> str:
     for s in summary:
         steps = f"{s['mean_steps_to_success']:.0f}" if s["mean_steps_to_success"] is not None else "-"
         lat = f"{s['mean_latency_s'] * 1e3:.0f} ms" if s["mean_latency_s"] is not None else "-"
+        warn = f" ⚠ {s['duplicates']} repeated seed/episode" if s.get("duplicates") else ""
         lines.append(
-            f"| {s['task']} | {s['variant']} | {s['embodiment']} | {s['policy']} | {s['label'] or '-'} "
+            f"| {s['task']} | {s['variant']} | {s['embodiment']} | {s['policy']} | {s['label'] or '-'}{warn} "
             f"| {s['success_rate']:.0%} ({s['successes']}/{s['episodes']}) "
             f"| {s['ci_low']:.0%}–{s['ci_high']:.0%} | {s['episodes']} | {s['errors']} | {steps} | {lat} |"
         )
+    names = [(s["task"], s["variant"], s["embodiment"], s["policy"], s["label"]) for s in summary]
+    if len(set(names)) < len(names):
+        lines.append("")
+        lines.append("Some rows share a name but differ in gym id, instruction, horizon, steps per action or "
+                     "warm-up; they are listed separately (use --json to see which).")
+    lines.append("")
+    lines.append("Success rates count error episodes as failures; 95% Wilson intervals.")
     return "\n".join(lines)

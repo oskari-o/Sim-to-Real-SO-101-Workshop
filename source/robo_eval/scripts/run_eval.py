@@ -10,7 +10,7 @@ Run inside the teleop container, from the repo root, e.g.:
     # harness smoke test, no model needed:
     ... run_eval.py --task vials_to_rack --policy hold --episodes 2 --headless
 
-Then: python -m robo_eval.eval.report outputs/eval/*.jsonl
+Then: /workspace/isaaclab/_isaac_sim/python.sh -m robo_eval.eval.report outputs/eval/*.jsonl
 """
 import argparse
 import json
@@ -70,18 +70,18 @@ def main() -> None:
     env = IsaacLabEvalEnv(gym.make(gym_id, cfg=env_cfg), embodiment, instruction, success_term=task.success_term)
 
     policy = make_policy(args_cli.policy, embodiment, **json.loads(args_cli.policy_kwargs))
-    policy.connect()
     runner = PolicyRunner(policy, action_horizon=args_cli.action_horizon)
 
     out = args_cli.out or os.path.join("outputs", "eval", f"{task.id}.jsonl")
     run = RunInfo(task=task.id, variant=args_cli.variant, embodiment=embodiment.name, policy=policy.name,
                   policy_info=policy.describe(), gym_id=gym_id, instruction=instruction, seed=args_cli.seed,
-                  action_horizon=runner.action_horizon, label=args_cli.label)
+                  action_horizon=runner.action_horizon, warmup_steps=args_cli.warmup_steps, label=args_cli.label)
     writer = ResultsWriter(out, run)
     print(f"[robo_eval] {task.id}/{args_cli.variant} on {embodiment.name} ({gym_id}) with {policy.name}; "
           f"{args_cli.episodes} episodes -> {out}")
-    successes = 0
+    successes = done = 0
     try:
+        policy.connect()
         with torch.inference_mode():
             for ep in range(args_cli.episodes):
                 if not simulation_app.is_running():
@@ -89,15 +89,19 @@ def main() -> None:
                 result = run_episode(env, runner, instruction, warmup_steps=args_cli.warmup_steps)
                 writer.write(ep, result)
                 successes += result.success
+                done += 1
                 print(f"[robo_eval] episode {ep + 1}/{args_cli.episodes}: {result.outcome} after {result.steps} steps "
                       f"({successes}/{ep + 1} successes)")
     finally:
         writer.close()
         policy.close()
         env.close()
-    print(f"[robo_eval] done: {successes}/{args_cli.episodes}. Report: python -m robo_eval.eval.report {out}")
+    print(f"[robo_eval] done: {successes}/{done} episodes succeeded. Report (in the container):\n"
+          f"  /workspace/isaaclab/_isaac_sim/python.sh -m robo_eval.eval.report {out}")
 
 
 if __name__ == "__main__":
-    main()
-    simulation_app.close()
+    try:
+        main()
+    finally:
+        simulation_app.close()
