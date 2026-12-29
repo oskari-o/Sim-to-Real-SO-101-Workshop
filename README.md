@@ -9,6 +9,7 @@
 > - our glassware task family (bottle, tumbler, fill): [docs/glassware.md](docs/glassware.md)
 > - running the course on a remote GPU host with teleop from a Mac: [docs/remote_host_setup.md](docs/remote_host_setup.md)
 > - the plan for cross-embodiment, cross-model evaluation: [docs/ROADMAP.md](docs/ROADMAP.md)
+> - running evaluations (any policy, task, embodiment): [docs/evaluation.md](docs/evaluation.md)
 >
 > Changes to workshop files are limited to the teleop options in `scripts/lerobot_agent.py`, a
 > one-line hook at the end of `tasks/__init__.py` that registers our tasks, and Docker/README fixes.
