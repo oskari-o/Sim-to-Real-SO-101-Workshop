@@ -75,6 +75,29 @@ def test_replay_deltas_integrate_from_first_state(tmp_path):
     np.testing.assert_allclose(out[2], HOME + 0.3)  # follows its own path, not the measured state
 
 
+def test_replay_reads_bytes_metadata(tmp_path):
+    path = tmp_path / "demo.npz"
+    np.savez(path, actions=np.zeros((2, 6)), units=np.bytes_(b"sim"), kind=np.bytes_(b"joint_delta"))
+    pol = make_policy("replay", SO101, path=str(path))
+    assert pol.units.value == "sim" and pol.kind.value == "joint_delta"
+
+
+def test_runner_default_horizon_and_converter():
+    pol = CountingPolicy(SO101, T=4)
+    pol.default_action_horizon = 2
+    assert PolicyRunner(pol).action_horizon == 2
+    assert PolicyRunner(pol, action_horizon=0).action_horizon == 0
+    seen = []
+
+    def convert(chunk, obs):
+        seen.append(obs.step)
+        return np.zeros((len(chunk), 6))
+
+    runner = PolicyRunner(pol, convert=convert)
+    runner.reset("x")
+    assert np.all(runner.step(_obs(step=3)) == 0) and seen == [3]
+
+
 def test_replay_validates_shape():
     with pytest.raises(ValueError):
         make_policy("replay", SO101, actions=np.zeros((3, 5)))

@@ -78,17 +78,33 @@ def test_bad_responses():
         make_policy("gr00t", SO101, client=FakeClient(), camera_map={"nope": "x"}).build_request(_obs())
 
 
-def _free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def _start_workshop_server(policy):
+    """Workshop PolicyServer on an OS-assigned port (no check-then-bind race)."""
+    import zmq
+    from sim_to_real_so101.gr00t_client.server_client import PolicyServer
+
+    server = PolicyServer(policy, host="127.0.0.1", port="*")
+    port = int(server.socket.getsockopt_string(zmq.LAST_ENDPOINT).rsplit(":", 1)[1])
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    return server, thread, port
+
+
+def _stop(server, thread, pol):
+    try:
+        pol._client.kill_server()
+    finally:
+        pol.close()
+        thread.join(timeout=5)
+        if not thread.is_alive():  # never close a socket another thread may still be using
+            server.socket.close(linger=0)
+    assert not thread.is_alive()
 
 
 def test_wire_roundtrip_with_workshop_server():
-    """Real ZMQ + msgpack round trip through the workshop's PolicyServer/PolicyClient."""
+    """Real ZMQ + msgpack round trip through the workshop's PolicyServer."""
     pytest.importorskip("zmq")
     pytest.importorskip("msgpack")
-    from sim_to_real_so101.gr00t_client.server_client import PolicyServer
 
     class EchoPolicy:
         def __init__(self):
@@ -101,11 +117,8 @@ def test_wire_roundtrip_with_workshop_server():
         def reset(self, options=None):
             return {}
 
-    port = _free_port()
     echo = EchoPolicy()
-    server = PolicyServer(echo, host="127.0.0.1", port=port)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
+    server, thread, port = _start_workshop_server(echo)
     pol = make_policy("gr00t", SO101, host="127.0.0.1", port=port, timeout_ms=5000)
     try:
         pol.connect()
@@ -115,18 +128,98 @@ def test_wire_roundtrip_with_workshop_server():
         assert echo.seen["video"]["ego"].shape == (1, 1, 8, 10, 3)
         assert echo.seen["language"]["annotation.human.task_description"] == [["stack"]]
     finally:
-        pol._client.kill_server()
-        pol.close()
-        thread.join(timeout=5)
-        server.socket.close(linger=0)
-    assert not thread.is_alive()
+        _stop(server, thread, pol)
+
+
+def test_server_error_and_late_replies():
+    """A server-side exception surfaces as RuntimeError; a reply that arrives after the timeout is
+    dropped instead of being returned as the answer to the next request."""
+    pytest.importorskip("zmq")
+    import time
+
+    class SlowThenFast:
+        def __init__(self):
+            self.n = 0
+
+        def get_action(self, observation, options=None):
+            self.n += 1
+            if self.n == 1:
+                time.sleep(0.6)  # longer than the client timeout
+                return {"single_arm": np.full((1, 2, 5), 1.0), "gripper": np.full((1, 2, 1), 1.0)}, {}
+            return {"single_arm": np.full((1, 2, 5), 2.0), "gripper": np.full((1, 2, 1), 2.0)}, {}
+
+        def reset(self, options=None):
+            raise ValueError("cannot reset")
+
+    server, thread, port = _start_workshop_server(SlowThenFast())
+    pol = make_policy("gr00t", SO101, host="127.0.0.1", port=port, timeout_ms=300)
+    try:
+        pol.connect()
+        with pytest.raises(RuntimeError, match="cannot reset"):
+            pol.reset("x")
+        with pytest.raises(TimeoutError):
+            pol.infer(_obs())
+        time.sleep(0.5)  # the slow reply arrives now, on the old (closed) socket
+        chunk = pol.infer(_obs())
+        np.testing.assert_allclose(chunk.actions[0], 2.0)  # fresh answer, not the stale one
+    finally:
+        _stop(server, thread, pol)
+
+
+def test_not_connected_and_bad_shapes():
+    pol = make_policy("gr00t", SO101)
+    with pytest.raises(RuntimeError, match="connect"):
+        pol.reset("x")
+    pol = make_policy("gr00t", SO101, client=FakeClient())
+    with pytest.raises(ValueError, match=r"\(1, T, 5\)"):
+        pol.parse_response({"single_arm": np.zeros((4, 5)), "gripper": np.zeros((4, 1))})
 
 
 def test_timeout_raises_instead_of_hanging():
     pytest.importorskip("zmq")
-    pol = make_policy("gr00t", SO101, host="127.0.0.1", port=_free_port(), timeout_ms=300)
+    with socket.socket() as s:  # a port nobody listens on
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    pol = make_policy("gr00t", SO101, host="127.0.0.1", port=port, timeout_ms=300)
     with pytest.raises(ConnectionError):
         pol.connect()  # nothing listening: ping times out
     with pytest.raises(TimeoutError):
         pol.reset("x")  # the socket was recreated and times out again instead of hanging
     pol.close()
+
+
+def test_client_recovers_after_interrupted_call(monkeypatch):
+    """Ctrl-C or a decode error between send and recv used to leave the REQ socket stuck forever."""
+    pytest.importorskip("zmq")
+    from sim_to_real_so101.gr00t_client import server_client
+
+    class Ok:
+        def get_action(self, observation, options=None):
+            return FakeClient(T=2).get_action(observation)
+
+        def reset(self, options=None):
+            return {}
+
+    server, thread, port = _start_workshop_server(Ok())
+    pol = make_policy("gr00t", SO101, host="127.0.0.1", port=port, timeout_ms=2000)
+    real = server_client.MsgSerializer.from_bytes
+    try:
+        pol.connect()
+        calls = {"n": 0}
+
+        def flaky(data):  # the server thread shares MsgSerializer: only break the client's decode
+            if threading.current_thread() is threading.main_thread():
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise KeyboardInterrupt
+            return real(data)
+
+        monkeypatch.setattr(server_client.MsgSerializer, "from_bytes", staticmethod(flaky))
+        with pytest.raises(KeyboardInterrupt):
+            pol.reset("x")
+        monkeypatch.setattr(server_client.MsgSerializer, "from_bytes", staticmethod(real))
+        pol.reset("x")  # still usable
+        assert pol.infer(_obs()).actions.shape == (2, 6)
+    finally:
+        monkeypatch.setattr(server_client.MsgSerializer, "from_bytes", staticmethod(real))
+        _stop(server, thread, pol)

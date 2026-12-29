@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from abc import ABC, abstractmethod
 from collections import deque
+from typing import Callable
 
 import numpy as np
 
@@ -20,6 +21,8 @@ class Policy(ABC):
     """Adapter base class. Subclasses run on the sim side and are thin clients for remote models."""
 
     name: str = "policy"
+    # rows of each chunk to execute before re-querying when the caller doesn't say (0 = all)
+    default_action_horizon: int = 0
 
     def __init__(self, embodiment: EmbodimentSpec):
         self.embodiment = embodiment
@@ -44,16 +47,25 @@ class Policy(ABC):
         return {"policy": self.name}
 
 
+ChunkConverter = Callable[[ActionChunk, Observation], np.ndarray]
+
+
 class PolicyRunner:
     """Executes a policy's chunks one step at a time.
 
-    action_horizon: how many rows of each chunk to execute before re-querying (0 = all of them).
+    action_horizon: rows of each chunk to execute before re-querying (0 = all of them, None = the
+        policy's default_action_horizon).
+    convert: (chunk, obs at query time) -> (T, J) sim joint targets. Default: the embodiment's
+        joint-space conversion. End-effector policies pass a sim-side IK converter here.
+
+    Latencies are cleared on reset(); read them before resetting for the next episode.
     """
 
-    def __init__(self, policy: Policy, action_horizon: int = 0):
+    def __init__(self, policy: Policy, action_horizon: int | None = None, convert: ChunkConverter | None = None):
         self.policy = policy
         self.embodiment = policy.embodiment
-        self.action_horizon = action_horizon
+        self.action_horizon = policy.default_action_horizon if action_horizon is None else action_horizon
+        self.convert = convert or (lambda chunk, obs: self.embodiment.to_sim_joint_targets(chunk, obs.joint_pos))
         self._queue: deque[np.ndarray] = deque()
         self.latencies_s: list[float] = []
 
@@ -69,7 +81,7 @@ class PolicyRunner:
             chunk = self.policy.infer(obs)
             self.latencies_s.append(time.perf_counter() - t0)
             chunk = chunk.truncate(self.action_horizon)
-            targets = self.embodiment.to_sim_joint_targets(chunk, obs.joint_pos)
+            targets = self.convert(chunk, obs)
             self._queue.extend(targets)
         return self._queue.popleft()
 

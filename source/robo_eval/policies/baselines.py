@@ -9,6 +9,11 @@ from robo_eval.core.spaces import JOINT_POS_SIM
 from .base import Policy
 
 
+def _as_str(value) -> str:
+    v = np.asarray(value).item()
+    return v.decode() if isinstance(v, bytes) else str(v)
+
+
 class HoldPolicy(Policy):
     """Keeps the arm where it is. Success rate is the task's 'nothing happens' floor."""
 
@@ -34,7 +39,9 @@ class ReplayPolicy(Policy):
         ("joint_pos" | "joint_delta"). Defaults: joint_pos in native units, which is what LeRobot
         datasets store. Per-step deltas are integrated from the joint state at the first query
         of the episode, so the replay follows its own commanded path and doesn't drift with
-        tracking error. One row is returned per query; after the last row the final target is held.
+        tracking error. One row is returned per query, i.e. per env step: the file must be at the
+        env's control rate (the workshop's SO-101 envs step at 60 Hz, LeRobot datasets record at
+        30 Hz, so resample first). After the last row the final target is held.
     """
 
     name = "replay"
@@ -45,8 +52,8 @@ class ReplayPolicy(Policy):
         if path is not None:
             with np.load(path) as data:
                 actions = data["actions"]
-                units = str(data["units"]) if "units" in data else units
-                kind = str(data["kind"]) if "kind" in data else kind
+                units = _as_str(data["units"]) if "units" in data else units
+                kind = _as_str(data["kind"]) if "kind" in data else kind
         if actions is None:
             raise ValueError("replay needs path= or actions=")
         self.kind, self.units = ActionKind(kind), Units(units)

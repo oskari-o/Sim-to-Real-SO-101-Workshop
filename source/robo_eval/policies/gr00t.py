@@ -1,4 +1,7 @@
-"""NVIDIA GR00T N1.x policy server (Isaac-GR00T `PolicyServer`, ZMQ + msgpack).
+"""NVIDIA GR00T N1.6+ policy server (Isaac-GR00T `PolicyServer`, ZMQ + msgpack).
+
+The request is the nested video / state / language format with (batch, time) dims that the
+workshop uses (N1.6). N1.5 servers expect flat `state.*` / `video.*` keys and need another adapter.
 
 Generic over embodiments: the state/action groups come from the embodiment's
 `aliases["gr00t"]` (e.g. SO-101: single_arm = joints 0-4, gripper = joint 5), so the same adapter
@@ -52,6 +55,7 @@ class Gr00tPolicy(Policy):
     """
 
     name = "gr00t"
+    default_action_horizon = 16  # the workshop's lerobot_eval.py default
 
     def __init__(
         self,
@@ -83,9 +87,14 @@ class Gr00tPolicy(Policy):
         if not self._client.ping():
             raise ConnectionError(f"GR00T policy server not reachable at {self.host}:{self.port}")
 
+    def _require_client(self):
+        if self._client is None:
+            raise RuntimeError("Gr00tPolicy is not connected; call connect() first")
+        return self._client
+
     def reset(self, instruction: str) -> None:
         super().reset(instruction)
-        self._client.reset()
+        self._require_client().reset()
 
     def close(self) -> None:
         if self._client is not None and hasattr(self._client, "close"):
@@ -111,6 +120,9 @@ class Gr00tPolicy(Policy):
         if missing:
             raise KeyError(f"GR00T response lacks action groups {missing} (got {sorted(action)})")
         arrays = {g: np.asarray(action[g], dtype=np.float64) for g in self.action_groups}
+        for g, a in arrays.items():
+            if a.ndim != 3 or a.shape[0] != 1 or a.shape[2] != len(self.action_groups[g]):
+                raise ValueError(f"action group {g!r} must be (1, T, {len(self.action_groups[g])}), got {a.shape}")
         horizons = {a.shape[1] for a in arrays.values()}
         if len(horizons) != 1:
             raise ValueError(f"action groups have different horizons: { {g: a.shape for g, a in arrays.items()} }")
@@ -120,7 +132,7 @@ class Gr00tPolicy(Policy):
         return ActionChunk(out, JOINT_POS_NATIVE)
 
     def infer(self, obs: Observation) -> ActionChunk:
-        action, _info = self._client.get_action(self.build_request(obs))
+        action, _info = self._require_client().get_action(self.build_request(obs))
         return self.parse_response(action)
 
     def describe(self) -> dict:
@@ -128,7 +140,12 @@ class Gr00tPolicy(Policy):
 
 
 class Gr00tZmqClient:
-    """REQ client for the Isaac-GR00T PolicyServer with a receive timeout and clean reconnects."""
+    """REQ client for the Isaac-GR00T PolicyServer with a receive timeout and clean reconnects.
+
+    One client per thread (zmq sockets aren't thread-safe). If anything interrupts a call between
+    send and receive (timeout, Ctrl-C, a decode error), the REQ socket is recreated, so a late
+    reply can't be mistaken for the answer to the next request and the client stays usable.
+    """
 
     def __init__(self, host: str, port: int, api_token: str | None = None, timeout_ms: int = 15000):
         import zmq
@@ -159,17 +176,21 @@ class Gr00tZmqClient:
         try:
             self._sock.send(MsgSerializer.to_bytes(request))
             message = self._sock.recv()
-        except self._zmq.Again as e:  # a REQ socket is unusable after a missed reply: recreate it
-            self._open()
+            response = None if message == b"ERROR" else MsgSerializer.from_bytes(message)
+        except self._zmq.Again as e:
+            self._open()  # a REQ socket that missed its reply can't send again
             raise TimeoutError(f"GR00T server at {self.host}:{self.port} did not answer within {self.timeout_ms} ms") from e
+        except BaseException:
+            self._open()
+            raise
         if message == b"ERROR":
             raise RuntimeError("GR00T server error; is the right policy server running?")
-        response = MsgSerializer.from_bytes(message)
         if isinstance(response, dict) and "error" in response:
             raise RuntimeError(f"GR00T server error: {response['error']}")
         return response
 
     def ping(self) -> bool:
+        """True if the server answers. Server-side errors (e.g. a wrong API token) are raised."""
         try:
             self.call("ping", requires_input=False)
             return True
