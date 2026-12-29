@@ -1,0 +1,18 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pure-python:
+    # Everything under tests/ runs without Isaac Sim; sim code is smoke-tested on the GPU host.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4  # no LFS needed: tests never open USD files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"  # Isaac Sim 5.x's Python
+      - run: pip install "numpy<2" "gymnasium>=1.0" pytest
+      - run: pytest -q tests
