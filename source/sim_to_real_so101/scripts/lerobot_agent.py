@@ -107,8 +107,8 @@ import sim_to_real_so101.tasks  # noqa: F401
 from sim_to_real_so101.utils.keyboard import KeyboardControl
 from sim_to_real_so101.utils.lerobot_interface import LeRobotSO101Interface
 from sim_to_real_so101.utils.lerobot_recorder import LeRobotRecorder
-from sim_to_real_so101.utils.virtual_leader import VirtualLeader
-from sim_to_real_so101.utils.viewports import setup_viewports
+from robo_eval.teleop.virtual_leader import VirtualLeader
+from robo_eval.teleop.viewports import setup_viewports
 
 
 def main():

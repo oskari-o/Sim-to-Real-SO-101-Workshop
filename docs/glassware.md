@@ -4,7 +4,7 @@ This fork adds a small transparent PET bottle as a new prop and two new tasks th
 
 It also adds a way to teleoperate the sim without a leader arm (joint sliders in a browser on the Mac), which is the easiest way to poke at the bottle. That part works with every task, not only the bottle ones.
 
-Server-side setup (container, streaming, tunnels) is in [REMOTE_HOST_SETUP.md](REMOTE_HOST_SETUP.md).
+Server-side setup (container, streaming, tunnels) is in [remote_host_setup.md](remote_host_setup.md).
 
 ## What was added
 
@@ -12,12 +12,12 @@ Server-side setup (container, streaming, tunnels) is in [REMOTE_HOST_SETUP.md](R
 | --- | --- |
 | `asset_gen/make_bottle.py` | Generates the bottle USD procedurally from measured dimensions. Runs anywhere with `usd-core`; no Isaac needed. |
 | `asset_gen/requirements.txt` | Python deps for the generator. |
-| `source/sim_to_real_so101/utils/bottle_fill.py` | Optional bead or PBD liquid fill for the bottle. |
-| `source/sim_to_real_so101/assets/usd/Bottle.usda` | The generated asset used by the tasks. |
-| `source/sim_to_real_so101/tasks/vials_bottle_env_cfg.py` | Scene, event and env configs for the new tasks. |
-| `source/sim_to_real_so101/tasks/__init__.py` | Two `gym.register` calls appended at the end. |
+| `source/robo_eval/tasks/glassware/fill.py` | Optional bead or PBD liquid fill for the bottle. |
+| `source/robo_eval/assets/usd/Bottle.usda` | The generated asset used by the tasks. |
+| `source/robo_eval/tasks/glassware/vials_bottle_env_cfg.py` | Scene, event and env configs for the new tasks. |
+| `source/robo_eval/tasks/glassware/__init__.py` | The `gym.register` calls (hooked into the workshop's `tasks/__init__.py` with one import). |
 | `remote/joint_teleop_app.py` | Joint-slider teleop UI, runs on the Mac. Standard library only. |
-| `source/sim_to_real_so101/utils/virtual_leader.py` | Sim-side stand-in for the leader arm that the slider app drives. |
+| `source/robo_eval/teleop/virtual_leader.py` | Sim-side stand-in for the leader arm that the slider app drives. |
 | `source/sim_to_real_so101/scripts/lerobot_agent.py` | New `--teleop_device virtual` option. Default is still the physical leader. |
 
 New tasks:
@@ -57,9 +57,9 @@ uv venv .venv --python 3.12 && source .venv/bin/activate   # or: python3.12 -m v
 uv pip install -r asset_gen/requirements.txt               # or: pip install -r ...
 
 python asset_gen/make_bottle.py --shoulder ellipse --mass-g 12 --wall 0.3 \
-  -o source/sim_to_real_so101/assets/usd/Bottle.usda --preview outputs/bottle.png
+  -o source/robo_eval/assets/usd/Bottle.usda --preview outputs/bottle.png
 open outputs/bottle.png                                     # cross-section with dimensions
-qlmanage -p source/sim_to_real_so101/assets/usd/Bottle.usda # rotatable 3D view (preview material)
+qlmanage -p source/robo_eval/assets/usd/Bottle.usda # rotatable 3D view (preview material)
 ```
 
 `python asset_gen/make_bottle.py --help` lists every parameter: dimensions, wall thicknesses, fillet, thread depth and count, mass, friction, IOR, frosting, mesh resolution. `trimesh` and `scipy` are only for the inertia and watertight check; without them the USD is still written, minus explicit inertia. Quick Look can't render the MDL glass, so judge the real look in Isaac Sim.
@@ -67,7 +67,7 @@ qlmanage -p source/sim_to_real_so101/assets/usd/Bottle.usda # rotatable 3D view 
 `*.usda` is tracked by Git LFS in this repo, so run `git lfs install` once on the Mac before committing a regenerated file. If git warns `Encountered 1 file that should have been a pointer`, the file went in as a normal blob; fix it with:
 
 ```bash
-git add --renormalize source/sim_to_real_so101/assets/usd/Bottle.usda
+git add --renormalize source/robo_eval/assets/usd/Bottle.usda
 git commit -m "Store Bottle.usda in LFS"
 ```
 
@@ -130,7 +130,7 @@ Running the script file through `python.sh`, rather than the `lerobot_agent` ent
 
 ### Teleop with the physical leader arm
 
-Same as section 10 of [REMOTE_HOST_SETUP.md](REMOTE_HOST_SETUP.md), just with `--task Lerobot-So101-Teleop-Vials-Bottle-DR`.
+Same as section 10 of [remote_host_setup.md](remote_host_setup.md), just with `--task Lerobot-So101-Teleop-Vials-Bottle-DR`.
 
 ### Recording demos
 
@@ -144,7 +144,7 @@ Datasets recorded with the sliders are in the same LeRobot format as leader-arm 
 
 ## Filling the bottle: beads or PBD liquid
 
-The bottle can optionally be filled, still in the same `Vials-Bottle` tasks. You choose the fill with environment variables at launch, and nothing changes when they're unset. The code is in `source/sim_to_real_so101/utils/bottle_fill.py`; the switch is `apply_bottle_fill()` in `vials_bottle_env_cfg.py`.
+The bottle can optionally be filled, still in the same `Vials-Bottle` tasks. You choose the fill with environment variables at launch, and nothing changes when they're unset. The code is in `source/robo_eval/tasks/glassware/fill.py`; the switch is `apply_bottle_fill()` in `vials_bottle_env_cfg.py`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -218,7 +218,7 @@ Things to expect and check:
 | Capacity | ~297 ml brim-full |
 
 ```bash
-python asset_gen/make_tumbler.py -o source/sim_to_real_so101/assets/usd/Tumbler.usda --preview outputs/tumbler.png
+python asset_gen/make_tumbler.py -o source/robo_eval/assets/usd/Tumbler.usda --preview outputs/tumbler.png
 ```
 
 Riedel's product page lists the Neat as 77 mm high × 70 mm wide, so measure again before relying on the defaults (`--height`, `--diameter`). The render mesh is ~62k faces (6.5 MB); `--res-mm` (circumferential spacing, 4× finer around each groove) and `--dz` trade detail for size. The preview shows the section, the outside unrolled with the cut depth (the quickest way to judge the dent outline), the outside, and the underside seen from below. The collider ignores the cuts: a solid base disc plus 16 convex wall sectors following the inner taper.
@@ -239,7 +239,7 @@ A Ø6 mm liquid channel runs through the flange, collar and seal into the nozzle
 
 ## Glassware task: mat, bottle and tumbler only
 
-`Lerobot-So101-Teleop-Glassware` (and `-DR`) is the course's base task scene (robot, lightbox with its light and D455 camera, wrist camera, mat) with only the bottle (with its pour spout, `BottleSpout.usda`) and the tumbler on the mat. There are no vials, no rack and no success terms. It's defined in `source/sim_to_real_so101/tasks/glassware_env_cfg.py`, and the other tasks are untouched.
+`Lerobot-So101-Teleop-Glassware` (and `-DR`) is the course's base task scene (robot, lightbox with its light and D455 camera, wrist camera, mat) with only the bottle (with its pour spout, `BottleSpout.usda`) and the tumbler on the mat. There are no vials, no rack and no success terms. It's defined in `source/robo_eval/tasks/glassware/glassware_env_cfg.py`, and the other tasks are untouched.
 
 | Prop | Start position (x, y, z), m | Reset |
 | --- | --- | --- |
@@ -251,13 +251,13 @@ Both drop a few mm onto the mat at start. To move them, change `GLASS_BOTTLE_POS
 Both assets have to exist first:
 
 ```bash
-python asset_gen/make_bottle.py --shoulder ellipse --mass-g 12 --wall 0.3 --spout -o source/sim_to_real_so101/assets/usd/BottleSpout.usda
-python asset_gen/make_tumbler.py -o source/sim_to_real_so101/assets/usd/Tumbler.usda
+python asset_gen/make_bottle.py --shoulder ellipse --mass-g 12 --wall 0.3 --spout -o source/robo_eval/assets/usd/BottleSpout.usda
+python asset_gen/make_tumbler.py -o source/robo_eval/assets/usd/Tumbler.usda
 ```
 
 `GLASSWARE_BOTTLE=Bottle.usda` at launch uses the plain bottle instead.
 
-Look at it, or teleop it with the leader arm (REMOTE_HOST_SETUP.md step 10c) or the sliders:
+Look at it, or teleop it with the leader arm (remote_host_setup.md step 10c) or the sliders:
 
 ```bash
 /workspace/isaaclab/_isaac_sim/python.sh remote/preview_scene.py \

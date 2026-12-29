@@ -2,6 +2,17 @@
 
 ![SO-101 Vial to Rack Task](images/so101_banner.png)
 
+> **About this fork.** The workshop code in `source/sim_to_real_so101` is kept close to
+> upstream. Our additions live in `source/robo_eval` (installed by the same
+> `pip install -e source/sim_to_real_so101`):
+>
+> - our glassware task family (bottle, tumbler, fill): [docs/glassware.md](docs/glassware.md)
+> - running the course on a remote GPU host with teleop from a Mac: [docs/remote_host_setup.md](docs/remote_host_setup.md)
+> - the plan for cross-embodiment, cross-model evaluation: [docs/ROADMAP.md](docs/ROADMAP.md)
+>
+> Changes to workshop files are limited to the teleop options in `scripts/lerobot_agent.py`, a
+> one-line hook at the end of `tasks/__init__.py` that registers our tasks, and Docker/README fixes.
+
 Welcome to this workshop on sim-to-real transfer for the SO-101 robot!
 
 This repository contains the assets and code to accompany this [learning content](https://docs.nvidia.com/learning/physical-ai/sim-to-real-so-101/latest/index.html).
@@ -134,6 +145,10 @@ You can either download them ahead of time, or as you get to them in the course.
 #### Tasks
 - `Lerobot-So101-Teleop-Vials-To-Rack` - Main task for the workshop - pick up the vial and place it in the yellow rack
 - `Lerobot-So101-Teleop-Vials-To-Rack-DR` - Same as above but with domain randomization
+
+#### Fork tasks (see [docs/glassware.md](docs/glassware.md))
+- `Lerobot-So101-Teleop-Vials-Bottle` / `-DR` - vials-to-rack scene plus a transparent bottle
+- `Lerobot-So101-Teleop-Glassware` / `-DR` - mat, bottle with pour spout, and a cut-crystal tumbler
 
 #### Eval
 - `Lerobot-So101-Teleop-Vials-To-Rack-Eval` - Evaluation without domain randomization (fixed orange robot, no lighting/mat DR)

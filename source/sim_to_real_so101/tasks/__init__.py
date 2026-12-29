@@ -96,42 +96,6 @@ gym.register(
 )
 
 
-
-# Vials-to-rack + transparent bottle prop (see vials_bottle_env_cfg.py)
-gym.register(
-    id="Lerobot-So101-Teleop-Vials-Bottle",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.vials_bottle_env_cfg:VialsBottleEnvCfg",
-    },
-)
-
-gym.register(
-    id="Lerobot-So101-Teleop-Vials-Bottle-DR",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.vials_bottle_env_cfg:VialsBottleDREnvCfg",
-    },
-)
-
-
-# Mat + bottle + tumbler only (see glassware_env_cfg.py)
-gym.register(
-    id="Lerobot-So101-Teleop-Glassware",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.glassware_env_cfg:GlasswareEnvCfg",
-    },
-)
-
-gym.register(
-    id="Lerobot-So101-Teleop-Glassware-DR",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.glassware_env_cfg:GlasswareDREnvCfg",
-    },
-)
+# Fork hook: tasks that live outside the workshop package (source/robo_eval/tasks) register here,
+# so the workshop scripts (lerobot_agent, lerobot_eval, list_envs, ...) can run them too.
+import robo_eval.tasks  # noqa: E402,F401

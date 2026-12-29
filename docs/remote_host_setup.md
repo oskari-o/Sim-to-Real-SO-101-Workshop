@@ -2,7 +2,7 @@
 
 This fork runs the course's simulation and GPU work on a rented cloud GPU (tested on UpCloud, Helsinki, 1x L40S) while you work from a Mac. Isaac Sim runs headless in Docker on the server and is streamed to the Mac with WebRTC. The SO-101 arms stay plugged into the Mac, and the leader arm can be forwarded to the server over SSH. Without the leader arm, a browser-based joint-slider app on the Mac can drive the sim instead (step 10b).
 
-The fork also adds a transparent bottle prop and `Vials-Bottle` tasks; see [BOTTLE_SCENE.md](BOTTLE_SCENE.md).
+The fork also adds a transparent bottle prop and `Vials-Bottle` tasks; see [glassware.md](glassware.md).
 
 Helper files in [`remote/`](remote/):
 
@@ -201,7 +201,7 @@ The `groups: cannot find name for group ID ...` line at container start is harml
   2>&1 | tee outputs/preview.log
 ```
 
-`--enable_cameras` is required because the task has cameras. Options: `--task Lerobot-So101-Teleop-Vials-To-Rack` (no DR), `--task Lerobot-So101-Teleop-Vials-Bottle-DR` (with the bottle, see [BOTTLE_SCENE.md](BOTTLE_SCENE.md)), `--reset_every 0`.
+`--enable_cameras` is required because the task has cameras. Options: `--task Lerobot-So101-Teleop-Vials-To-Rack` (no DR), `--task Lerobot-So101-Teleop-Vials-Bottle-DR` (with the bottle, see [glassware.md](glassware.md)), `--reset_every 0`.
 
 Viewport navigation in the client (click the viewport first; Option = Alt): Alt + left-drag orbit, middle-drag pan, scroll zoom, right-click + WASD/QE fly, select a prim in the Stage panel and press F to frame it. Navigate in the Perspective camera, not in `gripper_cam` or `Camera_OmniVision_9782_Color`, or you move those cameras.
 
@@ -288,7 +288,7 @@ Step 10 forwards the raw serial bus, so every motor read is a request/reply over
 
 ```bash
 cd ~/projects/Sim-to-Real-SO-101-Workshop
-source .venv/bin/activate          # the venv from BOTTLE_SCENE.md; or: uv venv .venv --python 3.12
+source .venv/bin/activate          # the venv from glassware.md; or: uv venv .venv --python 3.12
 uv pip install -r remote/requirements-mac.txt     # = 'lerobot[feetech]' + pyserial
 ```
 
@@ -361,6 +361,6 @@ Problems are printed as `[viewports] ...` and never stop the run.
 | Black screen in client | App not fully loaded yet, wrong `publicIp`, or UDP blocked |
 | `[VirtualLeader] waiting for teleop app on 127.0.0.1:54322` repeating | `joint_teleop_app.py` not running on the Mac, or the `ssh -R 54322` tunnel isn't up (step 10b) |
 | Teleop page says "waiting for sim" | Agent not started with `--teleop_device virtual`, or tunnel down |
-| Bottle renders black or grey | Translucency off; use the `Vials-Bottle` tasks, which enable it ([BOTTLE_SCENE.md](BOTTLE_SCENE.md)) |
+| Bottle renders black or grey | Translucency off; use the `Vials-Bottle` tasks, which enable it ([glassware.md](glassware.md)) |
 | `Encountered 1 file that should have been a pointer` | An LFS-tracked file was committed as a normal blob; `git add --renormalize <file>` and commit |
 | USD or texture loads fail, file is ~130 bytes | LFS pointer stub; run `git lfs pull` |

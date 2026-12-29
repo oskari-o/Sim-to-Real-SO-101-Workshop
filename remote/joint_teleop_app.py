@@ -11,7 +11,7 @@ GPU server so lerobot_agent.py (running with --teleop_device virtual) can reach 
 
 Values are in LeRobot leader units, exactly what a physical SO101 leader reports:
 arm joints -100..100, gripper 0..100. Recorded datasets look the same as leader-arm ones.
-See source/sim_to_real_so101/utils/virtual_leader.py for the wire protocol.
+See source/robo_eval/teleop/virtual_leader.py for the wire protocol.
 """
 from __future__ import annotations
 
