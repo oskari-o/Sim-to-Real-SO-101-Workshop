@@ -34,6 +34,7 @@ class RunInfo:
     seed: int
     action_horizon: int
     warmup_steps: int = 10
+    steps_per_action: int = 1
     run_id: str = field(default_factory=lambda: time.strftime("%Y%m%d-%H%M%S"))
     git_commit: str = field(default_factory=lambda: _git_commit())
     host: str = field(default_factory=platform.node)

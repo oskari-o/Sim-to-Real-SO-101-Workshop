@@ -14,6 +14,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"  # Isaac Sim 5.x's Python
-      - run: pip install "numpy<2" "gymnasium>=1.0" pytest pyzmq msgpack
+      - run: pip install "numpy<2" "gymnasium>=1.0" pytest pyzmq msgpack websockets pillow
       - run: pytest -q tests
         timeout-minutes: 5  # the ZMQ tests must never hang CI

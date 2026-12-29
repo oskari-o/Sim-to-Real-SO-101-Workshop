@@ -14,6 +14,7 @@ ADAPTERS = {
     "home": "robo_eval.policies.baselines:HomePolicy",
     "replay": "robo_eval.policies.baselines:ReplayPolicy",
     "gr00t": "robo_eval.policies.gr00t:Gr00tPolicy",
+    "openpi": "robo_eval.policies.openpi:OpenPiPolicy",
 }
 
 

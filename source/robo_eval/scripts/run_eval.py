@@ -32,6 +32,8 @@ parser.add_argument("--episodes", type=int, default=10)
 parser.add_argument("--seed", type=int, default=1984, help="same default as the workshop's lerobot_eval.py")
 parser.add_argument("--action_horizon", type=int, default=None,
                     help="rows of each chunk to execute before re-querying; 0 = all; default: the policy's own")
+parser.add_argument("--steps_per_action", type=int, default=1,
+                    help="env steps per action row: 1 for sim-recorded data (one row per 60 Hz env step), 2 for 30 Hz real data")
 parser.add_argument("--warmup_steps", type=int, default=10)
 parser.add_argument("--out", default=None, help="results file (default outputs/eval/<task>.jsonl)")
 parser.add_argument("--disable_fabric", action="store_true", default=False)
@@ -70,12 +72,13 @@ def main() -> None:
     env = IsaacLabEvalEnv(gym.make(gym_id, cfg=env_cfg), embodiment, instruction, success_term=task.success_term)
 
     policy = make_policy(args_cli.policy, embodiment, **json.loads(args_cli.policy_kwargs))
-    runner = PolicyRunner(policy, action_horizon=args_cli.action_horizon)
+    runner = PolicyRunner(policy, action_horizon=args_cli.action_horizon, steps_per_action=args_cli.steps_per_action)
 
     out = args_cli.out or os.path.join("outputs", "eval", f"{task.id}.jsonl")
     run = RunInfo(task=task.id, variant=args_cli.variant, embodiment=embodiment.name, policy=policy.name,
                   policy_info=policy.describe(), gym_id=gym_id, instruction=instruction, seed=args_cli.seed,
-                  action_horizon=runner.action_horizon, warmup_steps=args_cli.warmup_steps, label=args_cli.label)
+                  action_horizon=runner.action_horizon, steps_per_action=runner.steps_per_action,
+                  warmup_steps=args_cli.warmup_steps, label=args_cli.label)
     writer = ResultsWriter(out, run)
     print(f"[robo_eval] {task.id}/{args_cli.variant} on {embodiment.name} ({gym_id}) with {policy.name}; "
           f"{args_cli.episodes} episodes -> {out}")
